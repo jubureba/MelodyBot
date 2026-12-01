@@ -36,12 +36,14 @@ class GeminiAIProvider(AIProvider):
     def __init__(self, api_key: str, model: str = "gemini-3.6-flash") -> None:
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY nao configurado.")
+
         try:
             from google import genai  # noqa: PLC0415
         except ImportError as exc:
             raise RuntimeError(
                 "Pacote 'google-genai' nao instalado. Rode: pip install google-genai"
             ) from exc
+
         self._client = genai.Client(api_key=api_key)
         self._model = model
 
@@ -49,38 +51,97 @@ class GeminiAIProvider(AIProvider):
         self, mood: str, count: int, context: list[str] | None = None
     ) -> list[str]:
         context_block = ""
+
         if context:
             recent = ", ".join(context[:15])
             context_block = (
                 f"O servidor costuma ouvir: {recent}. "
                 "Use isso para acertar o gosto, sem repetir exatamente as mesmas."
             )
-        prompt = _PROMPT.format(count=count, mood=mood, context_block=context_block)
+
+        prompt = _PROMPT.format(
+            count=count,
+            mood=mood,
+            context_block=context_block,
+        )
 
         loop = asyncio.get_running_loop()
-        try:
-            response = await loop.run_in_executor(
-                None,
-                lambda: self._client.models.generate_content(
-                    model=self._model, contents=prompt
-                ),
-            )
-            text = response.text or ""
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Falha na chamada Gemini: %s", exc)
-            return []
 
-        return self._parse(text, count)
+        # Primeira tentativa imediata.
+        # Se o Gemini estiver temporariamente indisponivel,
+        # espera progressivamente antes de tentar novamente.
+        delays = (0, 2, 5, 10)
+
+        for attempt, delay in enumerate(delays, start=1):
+            if delay:
+                log.warning(
+                    "Gemini indisponivel. Nova tentativa em %ss "
+                    "(tentativa %d/%d).",
+                    delay,
+                    attempt,
+                    len(delays),
+                )
+                await asyncio.sleep(delay)
+
+            try:
+                response = await loop.run_in_executor(
+                    None,
+                    lambda: self._client.models.generate_content(
+                        model=self._model,
+                        contents=prompt,
+                    ),
+                )
+
+                text = response.text or ""
+
+                log.info(
+                    "Chamada Gemini concluida com sucesso "
+                    "(modelo=%s, tentativa=%d/%d).",
+                    self._model,
+                    attempt,
+                    len(delays),
+                )
+
+                return self._parse(text, count)
+
+            except Exception as exc:  # noqa: BLE001
+                if attempt < len(delays):
+                    log.warning(
+                        "Falha na chamada Gemini "
+                        "(modelo=%s, tentativa=%d/%d): %s",
+                        self._model,
+                        attempt,
+                        len(delays),
+                        exc,
+                    )
+                else:
+                    log.warning(
+                        "Falha na chamada Gemini após %d tentativas "
+                        "(modelo=%s): %s",
+                        len(delays),
+                        self._model,
+                        exc,
+                    )
+
+        return []
 
     @staticmethod
     def _parse(text: str, count: int) -> list[str]:
         # Extrai o primeiro array JSON da resposta.
         match = re.search(r"\[.*\]", text, re.DOTALL)
+
         if not match:
             return []
+
         try:
             data = json.loads(match.group(0))
         except json.JSONDecodeError:
             return []
-        tracks = [str(item).strip() for item in data if str(item).strip()]
+
+        tracks = [
+            str(item).strip()
+            for item in data
+            if str(item).strip()
+        ]
+
         return tracks[:count]
