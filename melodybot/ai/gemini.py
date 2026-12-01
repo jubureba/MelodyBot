@@ -30,6 +30,10 @@ Regras:
 Exemplo de resposta: ["Artista A - Musica 1", "Artista B - Musica 2"]"""
 
 
+# Segundos por tentativa de chamada ao Gemini.
+_ATTEMPT_TIMEOUT = 25
+
+
 class GeminiAIProvider(AIProvider):
     name = "gemini"
 
@@ -84,12 +88,17 @@ class GeminiAIProvider(AIProvider):
                 await asyncio.sleep(delay)
 
             try:
-                response = await loop.run_in_executor(
-                    None,
-                    lambda: self._client.models.generate_content(
-                        model=self._model,
-                        contents=prompt,
+                # Teto por tentativa: com o modelo sobrecarregado, a chamada
+                # chegava a 2 min antes do 503 e o /vibe ficava "pensando".
+                response = await asyncio.wait_for(
+                    loop.run_in_executor(
+                        None,
+                        lambda: self._client.models.generate_content(
+                            model=self._model,
+                            contents=prompt,
+                        ),
                     ),
+                    timeout=_ATTEMPT_TIMEOUT,
                 )
 
                 text = response.text or ""
