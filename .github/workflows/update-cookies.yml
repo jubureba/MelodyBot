@@ -1,0 +1,39 @@
+name: Atualizar cookies do YouTube
+# Envia o secret YOUTUBE_COOKIES (cookies.txt formato Netscape) para o servidor.
+# Uso: gh secret set YOUTUBE_COOKIES < cookies.txt && gh workflow run update-cookies.yml
+# O bot rele o arquivo na proxima consulta e passa a renova-lo sozinho.
+on:
+  workflow_dispatch:
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configurar SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Enviar cookies
+        env:
+          COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
+        run: |
+          if ! printf '%s' "$COOKIES" | head -1 | grep -q 'Netscape HTTP Cookie File'; then
+            echo "::error::YOUTUBE_COOKIES vazio ou fora do formato Netscape"; exit 1
+          fi
+          printf '%s\n' "$COOKIES" | ssh -i ~/.ssh/deploy_key "$USER@$HOST" \
+            "set -e; cd '$APP_DIR'; mkdir -p data/youtube; chmod 700 data/youtube; umask 077; cat > data/youtube/cookies.txt.new; mv -f data/youtube/cookies.txt.new data/youtube/cookies.txt"
+      - name: Garantir o override de cookies no compose
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
+        run: |
+          ssh -i ~/.ssh/deploy_key "$USER@$HOST" "cd '$APP_DIR' && bash scripts/deploy.sh main"

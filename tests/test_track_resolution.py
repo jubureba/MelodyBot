@@ -13,6 +13,7 @@ def extractor(monkeypatch, tmp_path):
     monkeypatch.delenv("YTDL_COOKIES_FILE", raising=False)
     monkeypatch.delenv("YTDL_PLAYER_CLIENT", raising=False)
     monkeypatch.delenv("YTDL_POT_PROVIDER_URL", raising=False)
+    monkeypatch.delenv("YTDL_COOKIES_PERSIST", raising=False)
     factory = MagicMock()
     monkeypatch.setattr(track.yt_dlp, "YoutubeDL", factory)
     return factory
@@ -86,3 +87,44 @@ async def test_no_extractor_args_without_pot_provider_or_client(extractor):
     ytdl.extract_info.return_value = {"title": "M", "url": "https://a.example"}
     await track.resolve_query("Musica", 1)
     assert "extractor_args" not in extractor.call_args.args[0]
+
+
+def _fake_save(content):
+    def save(filename, **_kwargs):
+        with open(filename, "w") as fh:
+            fh.write(content)
+    return save
+
+
+def test_renewed_cookies_are_saved_back(extractor, tmp_path):
+    cookies = tmp_path / "data/cookies.txt"
+    cookies.parent.mkdir()
+    cookies.write_text("# Netscape HTTP Cookie File\nantigo\n")
+    ytdl = extractor.return_value.__enter__.return_value
+    ytdl.extract_info.return_value = {"title": "M", "url": "https://a.example"}
+    ytdl.cookiejar.save.side_effect = _fake_save("# Netscape HTTP Cookie File\nnovo\n")
+    track._extract_info("Musica")
+    assert "novo" in cookies.read_text()
+    assert not (tmp_path / "data/cookies.txt.tmp").exists()
+
+
+def test_persist_disabled_keeps_original_file(extractor, tmp_path, monkeypatch):
+    monkeypatch.setenv("YTDL_COOKIES_PERSIST", "0")
+    cookies = tmp_path / "data/cookies.txt"
+    cookies.parent.mkdir()
+    cookies.write_text("# Netscape HTTP Cookie File\nantigo\n")
+    ytdl = extractor.return_value.__enter__.return_value
+    ytdl.extract_info.return_value = {"title": "M", "url": "https://a.example"}
+    track._extract_info("Musica")
+    ytdl.cookiejar.save.assert_not_called()
+    assert "antigo" in cookies.read_text()
+
+
+def test_failed_save_does_not_break_query(extractor, tmp_path):
+    cookies = tmp_path / "data/cookies.txt"
+    cookies.parent.mkdir()
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    ytdl = extractor.return_value.__enter__.return_value
+    ytdl.extract_info.return_value = {"title": "M", "url": "https://a.example"}
+    ytdl.cookiejar.save.side_effect = OSError("disco cheio")
+    assert track._extract_info("Musica")["title"] == "M"

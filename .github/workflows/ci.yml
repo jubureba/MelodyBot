@@ -1,26 +1,75 @@
 name: CI
-
 on:
   push:
     branches: [main, master]
   pull_request:
-
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-
       - name: Lint (ruff)
         run: ruff check .
-
       - name: Tests (pytest)
         run: pytest -q
+
+  deploy:
+    # Implanta na VM da Oracle a cada push na main, depois dos testes.
+    needs: lint-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Checar secrets de deploy
+        id: check
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          if [ -z "$HOST" ]; then
+            echo "::warning::Secrets DEPLOY_* nao configurados; deploy pulado (veja DEPLOY.md)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Configurar SSH
+        if: steps.check.outputs.ok == 'true'
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy
+        if: steps.check.outputs.ok == 'true'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$USER@$HOST" \
+            "cd '$APP_DIR' && git fetch -q origin main && git checkout -q -B main origin/main && bash scripts/deploy.sh main"
+      - name: Conferir que o bot subiu
+        if: steps.check.outputs.ok == 'true'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
+        run: |
+          sleep 20
+          ssh -i ~/.ssh/deploy_key "$USER@$HOST" \
+            "cd '$APP_DIR' && docker compose logs --since 2m melodybot | tail -20 && docker compose logs --since 2m melodybot | grep -q 'MelodyBot online'"

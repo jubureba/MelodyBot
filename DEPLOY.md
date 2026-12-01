@@ -26,6 +26,44 @@ para 1 bot pequeno. Passos:
 O SQLite é persistido no volume `melodybot-data`, então planos e histórico
 sobrevivem a reinícios.
 
+## Deploy automático (GitHub Actions)
+
+Todo push na `main` roda lint e testes e, se passarem, o job `deploy` do
+`.github/workflows/ci.yml` entra na VM por SSH e executa `scripts/deploy.sh`:
+atualiza o código para `origin/main` e recria os containers (com o override
+de cookies quando `data/youtube/cookies.txt` existe). Também dá para rodar
+manualmente em Actions → CI → *Run workflow*, ou no servidor com
+`bash scripts/deploy.sh main`.
+
+Secrets do repositório (ambiente `production`):
+
+| Secret | Conteúdo |
+| --- | --- |
+| `DEPLOY_HOST` | IP público da VM |
+| `DEPLOY_USER` | usuário SSH (`ubuntu`) |
+| `DEPLOY_APP_DIR` | pasta do projeto na VM (`/home/ubuntu/MelodyBot`) |
+| `DEPLOY_SSH_KEY` | chave privada exclusiva do deploy |
+| `DEPLOY_KNOWN_HOSTS` | saída de `ssh-keyscan` da VM (fixa a identidade do host) |
+| `YOUTUBE_COOKIES` | opcional, `cookies.txt` para o workflow de cookies |
+
+O `.env` do servidor não é versionado nem sobrescrito pelo deploy.
+
+## Cookies automáticos
+
+1. Exporte uma vez os cookies (passo a passo em *Manual: cookies*, abaixo).
+2. Envie pelo GitHub, sem SSH:
+   ```bash
+   gh secret set YOUTUBE_COOKIES -R jubureba/MelodyBot < cookies.txt
+   gh workflow run update-cookies.yml -R jubureba/MelodyBot
+   ```
+3. A partir daí o próprio bot mantém a sessão: grava de volta os cookies
+   renovados pelo YouTube a cada consulta (`YTDL_COOKIES_PERSIST=1`) e faz um
+   keep-alive a cada 6 h (`YTDL_COOKIES_KEEPALIVE_HOURS`). Se a sessão cair, o
+   log mostra `Keep-alive dos cookies do YouTube falhou`; repita o passo 2.
+
+O login no Google não é automatizado: exige senha, 2FA e captcha, e o YouTube
+derruba a sessão de contas usadas por robôs.
+
 ## YouTube: “Sign in to confirm you're not a bot”
 
 Essa resposta vem do YouTube exigindo autenticação do acesso do servidor.
@@ -74,7 +112,7 @@ Cookies válidos podem ajudar, mas não garantem que o YouTube libere o IP.
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.cookies.yml up -d --build
    ```
-   Ele monta `data/youtube` somente para leitura, configura o caminho dentro do
+   Ele monta `data/youtube` com escrita (o bot salva os cookies renovados), configura o caminho dentro do
    container e deixa o yt-dlp escolher o cliente. O volume do SQLite é preservado.
    Use os mesmos dois argumentos `-f` nas próximas atualizações do serviço.
 4. Sem Docker, configure no `.env` e reinicie o bot:

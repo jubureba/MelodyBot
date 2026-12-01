@@ -7,6 +7,7 @@ services:
       - type: bind
         source: ./data/youtube
         target: /run/youtube
-        read_only: true
+        # Gravavel: o bot salva os cookies renovados pelo YouTube.
+        read_only: false
         bind:
           create_host_path: false

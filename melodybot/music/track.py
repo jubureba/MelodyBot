@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
+import threading
 from dataclasses import dataclass
 
 import discord
 import yt_dlp
 
 from .filters import AudioFilter, ffmpeg_options
+
+log = logging.getLogger("melodybot.music.track")
+
+# Serializa a gravacao do cookies.txt entre consultas concorrentes.
+_COOKIE_SAVE_LOCK = threading.Lock()
 
 # Opcoes do yt-dlp: pega so o melhor audio, sem baixar o arquivo (streaming).
 _YTDL_OPTS: dict = {
@@ -48,15 +55,78 @@ def _extract_info(query: str) -> dict | None:
     with yt_dlp.YoutubeDL(opts) as ytdl:
         if os.path.isfile(cookie_path):
             try:
-                # Carrega sem cookiefile nos params: nao grava de volta no arquivo,
-                # permitindo mounts somente leitura e consultas concorrentes.
+                # Carrega sem cookiefile nos params: a gravacao de volta e feita
+                # por _persist_cookies, atomica e serializada entre consultas.
                 ytdl.cookiejar.load(cookie_path, ignore_discard=True, ignore_expires=True)
             except Exception as exc:
                 raise TrackResolveError(
                     "Não consegui ler os cookies do YouTube. O administrador precisa "
                     "conferir as permissões e exportar novamente no formato Netscape."
                 ) from exc
+            info = ytdl.extract_info(query, download=False)
+            _persist_cookies(ytdl, cookie_path)
+            return info
         return ytdl.extract_info(query, download=False)
+
+
+def _persist_cookies(ytdl: yt_dlp.YoutubeDL, cookie_path: str) -> None:
+    """Grava de volta os cookies renovados pelo YouTube durante a consulta.
+
+    Mantem a sessao viva no servidor sem reenviar o arquivo. Desligue com
+    YTDL_COOKIES_PERSIST=0 (ex.: mount somente leitura). Escrita atomica.
+    """
+    if os.getenv("YTDL_COOKIES_PERSIST", "1").strip() in ("0", "false", "no"):
+        return
+    directory = os.path.dirname(os.path.abspath(cookie_path))
+    if not os.access(cookie_path, os.W_OK) or not os.access(directory, os.W_OK):
+        return
+    tmp_path = f"{cookie_path}.tmp"
+    with _COOKIE_SAVE_LOCK:
+        try:
+            original = os.stat(cookie_path)
+            ytdl.cookiejar.save(tmp_path, ignore_discard=True, ignore_expires=True)
+            os.chmod(tmp_path, 0o600)
+            try:
+                os.chown(tmp_path, original.st_uid, original.st_gid)
+            except PermissionError:
+                pass
+            os.replace(tmp_path, cookie_path)
+        except Exception:  # noqa: BLE001 - nao derruba a consulta por isso
+            log.warning("Nao consegui salvar os cookies renovados", exc_info=True)
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+
+# Video curto e estavel usado so para manter a sessao do YouTube ativa.
+_KEEPALIVE_QUERY = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+
+async def cookies_keepalive() -> None:
+    """Consulta periodica que renova os cookies e avisa no log se expiraram.
+
+    Intervalo em YTDL_COOKIES_KEEPALIVE_HOURS (padrao 6; 0 desliga). So roda
+    quando ha arquivo de cookies.
+    """
+    try:
+        hours = float(os.getenv("YTDL_COOKIES_KEEPALIVE_HOURS", "6"))
+    except ValueError:
+        hours = 6.0
+    if hours <= 0:
+        return
+    loop = asyncio.get_running_loop()
+    while True:
+        cookie_path = os.getenv("YTDL_COOKIES_FILE", "").strip() or "data/cookies.txt"
+        if os.path.isfile(cookie_path):
+            try:
+                await loop.run_in_executor(None, _extract_info, _KEEPALIVE_QUERY)
+                log.info("Keep-alive dos cookies do YouTube ok")
+            except Exception as exc:  # noqa: BLE001
+                log.error(
+                    "Keep-alive dos cookies do YouTube falhou; renove os cookies "
+                    "(workflow update-cookies): %s",
+                    str(exc)[:200],
+                )
+        await asyncio.sleep(hours * 3600)
 
 
 @dataclass

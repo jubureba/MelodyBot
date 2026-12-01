@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import discord
@@ -12,6 +13,7 @@ from .ai.base import AIProvider
 from .config import Settings
 from .database import Database
 from .music.manager import PlayerManager
+from .music.track import cookies_keepalive
 from .payments import build_payment_provider
 from .payments.base import PaymentProvider
 from .plans import Plan, PlanLimits, build_plan_table
@@ -66,6 +68,7 @@ class MelodyBot(commands.Bot):
             log.info("Cog carregado: %s", cog)
 
         await self._sync_commands()
+        self._cookies_task = asyncio.create_task(cookies_keepalive())
 
     async def _sync_commands(self) -> None:
         """Sincroniza os slash commands.
@@ -115,5 +118,8 @@ class MelodyBot(commands.Bot):
         )
 
     async def close(self) -> None:
+        task = getattr(self, "_cookies_task", None)
+        if task is not None:
+            task.cancel()
         await self.db.close()
         await super().close()
