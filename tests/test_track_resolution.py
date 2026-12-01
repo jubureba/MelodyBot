@@ -14,6 +14,9 @@ def extractor(monkeypatch, tmp_path):
     monkeypatch.delenv("YTDL_PLAYER_CLIENT", raising=False)
     monkeypatch.delenv("YTDL_POT_PROVIDER_URL", raising=False)
     monkeypatch.delenv("YTDL_COOKIES_PERSIST", raising=False)
+    # Threads nos testes: o processo filho nao enxergaria os mocks.
+    monkeypatch.setenv("YTDL_PROCESS_POOL", "0")
+    track.clear_cache()
     factory = MagicMock()
     monkeypatch.setattr(track.yt_dlp, "YoutubeDL", factory)
     return factory

@@ -17,22 +17,28 @@ from ..music.track import TrackResolveError, resolve_query
 log = logging.getLogger("melodybot.cogs.music")
 
 
-async def _ensure_voice(interaction: discord.Interaction) -> discord.VoiceClient | None:
+def _user_voice_channel(interaction: discord.Interaction) -> discord.VoiceChannel | None:
     user = interaction.user
-    if not isinstance(user, discord.Member) or user.voice is None or user.voice.channel is None:
-        await interaction.response.send_message(
-            embed=ui.simple("🎧 Entra num canal de voz primeiro!", color=ui.WARN),
-            ephemeral=True,
-        )
+    if not isinstance(user, discord.Member) or user.voice is None:
         return None
+    return user.voice.channel
 
-    channel = user.voice.channel
-    vc = interaction.guild.voice_client if interaction.guild else None
-    if vc is None:
-        return await channel.connect()
-    if vc.channel != channel:
-        await vc.move_to(channel)
-    return vc
+
+_connect_locks: dict[int, asyncio.Lock] = {}
+
+
+async def _connect_voice(
+    interaction: discord.Interaction, channel: discord.abc.Connectable
+) -> discord.VoiceClient:
+    # Lock por servidor: dois /play seguidos nao tentam conectar ao mesmo tempo.
+    lock = _connect_locks.setdefault(interaction.guild.id, asyncio.Lock())
+    async with lock:
+        vc = interaction.guild.voice_client
+        if vc is None:
+            return await channel.connect()
+        if vc.channel != channel:
+            await vc.move_to(channel)
+        return vc
 
 
 class MusicControls(discord.ui.View):
@@ -163,7 +169,8 @@ class MusicCog(commands.Cog):
                     url=p.current.webpage_url,
                     requester_id=p.current.requester_id,
                 )
-                await self._maybe_autoplay(p)
+                # Em segundo plano: a busca leva segundos e atrasaria o painel.
+                asyncio.create_task(self._maybe_autoplay(p))
 
             if p.panel_message is None:
                 return
@@ -183,17 +190,33 @@ class MusicCog(commands.Cog):
         if interaction.guild is None:
             return await interaction.response.send_message("Use em um servidor.", ephemeral=True)
 
-        vc = await _ensure_voice(interaction)
-        if vc is None:
-            return
-
+        channel = _user_voice_channel(interaction)
+        if channel is None:
+            return await interaction.response.send_message(
+                embed=ui.simple("🎧 Entra num canal de voz primeiro!", color=ui.WARN),
+                ephemeral=True,
+            )
+        # Responde ao Discord na hora (limite de 3 s) e conecta na voz enquanto
+        # a busca roda: os dois tempos se sobrepoem em vez de somar.
         await interaction.response.defer()
-
+        connect_task = asyncio.create_task(_connect_voice(interaction, channel))
         try:
             track = await resolve_query(query, requester_id=interaction.user.id)
         except TrackResolveError as exc:
+            await asyncio.gather(connect_task, return_exceptions=True)
             return await interaction.followup.send(
                 embed=ui.simple("❌ Não consegui tocar isso", str(exc), color=ui.ERROR)
+            )
+        try:
+            await connect_task
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao conectar na voz em %s", interaction.guild.id)
+            return await interaction.followup.send(
+                embed=ui.simple(
+                    "❌ Não consegui entrar no canal de voz",
+                    "Confira minhas permissões e tente de novo.",
+                    color=ui.ERROR,
+                )
             )
 
         limits = await self.bot.limits_for_guild(interaction.guild.id)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from enum import Enum
@@ -30,7 +31,8 @@ class GuildPlayer:
         self.queue: deque[Track] = deque()
         self.current: Track | None = None
         self.loop_mode: LoopMode = LoopMode.OFF
-        self.volume: float = 0.5
+        # 100%: permite repassar o Opus do YouTube sem recodificar (menos CPU).
+        self.volume: float = 1.0
         self.audio_filter: AudioFilter = AudioFilter.NONE
 
         # Votos de skip da faixa atual (ids de usuarios). Limpo a cada troca.
@@ -43,7 +45,22 @@ class GuildPlayer:
 
         self._next = asyncio.Event()
         self._task: asyncio.Task | None = None
+        # Incrementa a cada stop(): tarefas em segundo plano (ex.: DJ) param de
+        # enfileirar se o usuario parou a musica no meio.
+        self.generation: int = 0
+        # Posicao da faixa atual: retomada ao trocar filtro/volume.
+        self._resume_at: float = 0.0
+        self._offset: float = 0.0
+        self._started_at: float | None = None
+        self._paused_at: float | None = None
 
+    @property
+    def position(self) -> float:
+        """Segundos tocados da faixa atual."""
+        if self._started_at is None:
+            return 0.0
+        end = self._paused_at if self._paused_at is not None else time.monotonic()
+        return max(0.0, self._offset + end - self._started_at)
     # --- Ciclo de vida ---
 
     def start(self) -> None:
@@ -51,6 +68,7 @@ class GuildPlayer:
             self._task = asyncio.create_task(self._player_loop())
 
     def stop(self) -> None:
+        self.generation += 1
         self.queue.clear()
         self.current = None
         self.loop_mode = LoopMode.OFF
@@ -88,6 +106,7 @@ class GuildPlayer:
         vc = self.guild.voice_client
         if vc and vc.is_playing():
             vc.pause()
+            self._paused_at = time.monotonic()
             return True
         return False
 
@@ -95,18 +114,26 @@ class GuildPlayer:
         vc = self.guild.voice_client
         if vc and vc.is_paused():
             vc.resume()
+            if self._paused_at is not None and self._started_at is not None:
+                self._started_at += time.monotonic() - self._paused_at
+            self._paused_at = None
             return True
         return False
 
     def apply_filter(self, audio_filter: AudioFilter) -> bool:
-        """Troca o filtro e reinicia a faixa atual para aplicar (se tocando)."""
+        """Troca o filtro e reinicia a faixa atual no mesmo ponto (se tocando)."""
         self.audio_filter = audio_filter
+        return self._restart_current()
+
+    def _restart_current(self) -> bool:
+        """Recria a fonte da faixa atual a partir da posicao em que estava."""
         vc = self.guild.voice_client
         if vc and self.current and (vc.is_playing() or vc.is_paused()):
             # Reenfileira a atual no inicio e forca o avanco para recria-la.
+            self._resume_at = self.position
             self.queue.appendleft(self.current)
             self.current = None
-            vc.stop()  # dispara o _next; o loop pega a faixa com o novo filtro
+            vc.stop()  # dispara o _next; o loop pega a faixa com a nova config
             return True
         return False
 
@@ -115,6 +142,9 @@ class GuildPlayer:
         vc = self.guild.voice_client
         if vc and isinstance(vc.source, discord.PCMVolumeTransformer):
             vc.source.volume = self.volume
+        elif abs(self.volume - 1.0) > 1e-6:
+            # Fonte Opus repassada nao tem volume: recria em PCM no mesmo ponto.
+            self._restart_current()
 
     # --- Loop interno de reproducao ---
 
@@ -141,8 +171,14 @@ class GuildPlayer:
                 if vc is None:
                     return
 
-                source = make_audio_source(next_track, self.volume, self.audio_filter)
+                start, self._resume_at = self._resume_at, 0.0
+                source = make_audio_source(
+                    next_track, self.volume, self.audio_filter, start=start
+                )
                 vc.play(source, after=self._on_track_end)
+                self._offset = start
+                self._started_at = time.monotonic()
+                self._paused_at = None
                 log.info("Tocando em %s: %s", self.guild.id, next_track.title)
 
                 await self._notify_change()

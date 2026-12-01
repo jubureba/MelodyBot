@@ -12,6 +12,7 @@ from .ai import build_ai_provider
 from .ai.base import AIProvider
 from .config import Settings
 from .database import Database
+from .music import track as track_mod
 from .music.manager import PlayerManager
 from .music.track import cookies_keepalive
 from .payments import build_payment_provider
@@ -68,6 +69,7 @@ class MelodyBot(commands.Bot):
             log.info("Cog carregado: %s", cog)
 
         await self._sync_commands()
+        track_mod.warmup()
         self._cookies_task = asyncio.create_task(cookies_keepalive())
 
     async def _sync_commands(self) -> None:
@@ -122,4 +124,5 @@ class MelodyBot(commands.Bot):
         if task is not None:
             task.cancel()
         await self.db.close()
+        track_mod.shutdown()
         await super().close()

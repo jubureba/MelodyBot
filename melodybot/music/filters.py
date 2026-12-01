@@ -47,10 +47,17 @@ _BEFORE_OPTIONS = (
 )
 
 
-def ffmpeg_options(audio_filter: AudioFilter) -> dict[str, str]:
-    """Monta as opcoes do FFmpegPCMAudio para o filtro escolhido."""
+def ffmpeg_options(audio_filter: AudioFilter, start: float = 0.0) -> dict[str, str]:
+    """Monta as opcoes do FFmpeg para o filtro escolhido.
+
+    ``start`` (segundos) pula para o ponto da faixa, usado ao trocar filtro ou
+    volume no meio da musica.
+    """
+    before = _BEFORE_OPTIONS
+    if start > 0:
+        before = f"{before} -ss {start:.2f}"
     opts: dict[str, str] = {
-        "before_options": _BEFORE_OPTIONS,
+        "before_options": before,
         # -bufsize/-probesize maiores ajudam a suavizar o envio em tempo real.
         "options": "-vn -bufsize 512k",
     }

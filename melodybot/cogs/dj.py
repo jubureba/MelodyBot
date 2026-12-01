@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import discord
@@ -86,18 +87,19 @@ class DJCog(commands.Cog):
             music_cog._attach_change_handler(player)
 
         already_playing = player.current is not None
+        # Toca assim que a PRIMEIRA sugestao resolver; o resto entra na fila em
+        # segundo plano (cada busca leva segundos e somavam antes de tocar).
         added: list[str] = []
         first_track = None
-        for query in suggestions:
+        pending = list(suggestions)
+        while pending and first_track is None:
+            query = pending.pop(0)
             try:
-                track = await resolve_query(query, requester_id=user.id)
+                first_track = await resolve_query(query, requester_id=user.id)
             except TrackResolveError:
                 continue
-            player.enqueue(track)
-            added.append(track.title)
-            if first_track is None:
-                first_track = track
-
+            player.enqueue(first_track)
+            added.append(first_track.title)
         if not added:
             return await interaction.followup.send(
                 embed=ui.simple("😕 Não achei as faixas sugeridas.", color=ui.WARN)
@@ -119,9 +121,26 @@ class DJCog(commands.Cog):
                     f"🎧 Vibe: {mood}", f"Montei sua fila:\n{lines}", color=ui.ACCENT
                 )
             )
-
         player.start()
+        if pending:
+            asyncio.create_task(self._enqueue_rest(player, pending, user.id))
 
+    async def _enqueue_rest(self, player, queries: list[str], requester_id: int) -> None:
+        generation = player.generation
+        for query in queries:
+            try:
+                track = await resolve_query(query, requester_id=requester_id)
+            except TrackResolveError:
+                continue
+            except Exception:  # noqa: BLE001
+                log.exception("Falha ao buscar sugestao do DJ: %s", query)
+                continue
+            if player.generation != generation or player.guild.voice_client is None:
+                return  # /stop ou desconexao no meio: nao volta a tocar
+            player.enqueue(track)
+            if player.current is None:
+                player.start()
+            await player.notify_change()
     @app_commands.command(
         name="autoplay",
         description="Liga/desliga o rádio inteligente (continua tocando quando a fila acaba).",
