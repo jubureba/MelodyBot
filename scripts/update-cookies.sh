@@ -22,12 +22,17 @@ fi
 echo "Arquivo: $src ($(date -r "$src" '+%d/%m/%Y %H:%M'))"
 tmp="$(mktemp)"
 trap 'shred -u "$tmp" 2>/dev/null || rm -f "$tmp"' EXIT
-tr -d '\r' < "$src" > "$tmp"   # exports do Windows podem vir com CRLF
-
-head -1 "$tmp" | grep -q 'Netscape HTTP Cookie File' \
+head -1 "$src" | tr -d '\r' | grep -q 'Netscape HTTP Cookie File' \
   || { echo "Arquivo fora do formato Netscape" >&2; exit 1; }
-grep -qE $'^\\.?(www\\.)?youtube\\.com\t' "$tmp" \
-  || { echo "Nao ha cookies de youtube.com no arquivo" >&2; exit 1; }
+# So os cookies de youtube.com saem da maquina: exports do navegador inteiro
+# trariam sessoes de outros sites. Remove CRLF dos exports do Windows.
+{
+  echo "# Netscape HTTP Cookie File"
+  tr -d '\r' < "$src" | awk -F'\t' 'NF >= 7 && $1 ~ /(^|\.)youtube\.com$/'
+} > "$tmp"
+n="$(($(wc -l < "$tmp") - 1))"
+[ "$n" -gt 0 ] || { echo "Nao ha cookies de youtube.com no arquivo" >&2; exit 1; }
+echo "Cookies de youtube.com: $n (demais dominios descartados)"
 
 gh secret set YOUTUBE_COOKIES -R "$REPO" < "$tmp"
 gh workflow run update-cookies.yml -R "$REPO"
