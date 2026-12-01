@@ -28,7 +28,7 @@ jobs:
           if ! printf '%s' "$COOKIES" | head -1 | grep -q 'Netscape HTTP Cookie File'; then
             echo "::error::YOUTUBE_COOKIES vazio ou fora do formato Netscape"; exit 1
           fi
-          printf '%s\n' "$COOKIES" | ssh -i ~/.ssh/deploy_key "$USER@$HOST" \
+          printf "%s\n" "$COOKIES" | tr -d "\r" | ssh -i ~/.ssh/deploy_key "$USER@$HOST" \
             "set -e; cd '$APP_DIR'; mkdir -p data/youtube; chmod 700 data/youtube; umask 077; cat > data/youtube/cookies.txt.new; mv -f data/youtube/cookies.txt.new data/youtube/cookies.txt"
       - name: Garantir o override de cookies no compose
         env:

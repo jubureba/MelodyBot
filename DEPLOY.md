@@ -51,11 +51,14 @@ O `.env` do servidor não é versionado nem sobrescrito pelo deploy.
 ## Cookies automáticos
 
 1. Exporte uma vez os cookies (passo a passo em *Manual: cookies*, abaixo).
-2. Envie pelo GitHub, sem SSH:
+2. Envie pelo GitHub, sem SSH. Exportando no navegador do **Windows**, rode no
+   WSL (pega o `*cookies*.txt` mais novo de `C:\Users\<você>\Downloads`,
+   converte CRLF, valida, envia e oferece apagar o arquivo):
    ```bash
-   gh secret set YOUTUBE_COOKIES -R jubureba/MelodyBot < cookies.txt
-   gh workflow run update-cookies.yml -R jubureba/MelodyBot
+   bash scripts/update-cookies.sh            # ou: bash scripts/update-cookies.sh caminho/cookies.txt
    ```
+   Equivale a `gh secret set YOUTUBE_COOKIES -R jubureba/MelodyBot < cookies.txt`
+   seguido de `gh workflow run update-cookies.yml -R jubureba/MelodyBot`.
 3. A partir daí o próprio bot mantém a sessão: grava de volta os cookies
    renovados pelo YouTube a cada consulta (`YTDL_COOKIES_PERSIST=1`) e faz um
    keep-alive a cada 6 h (`YTDL_COOKIES_KEEPALIVE_HOURS`). Se a sessão cair, o
