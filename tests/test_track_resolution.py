@@ -12,6 +12,7 @@ def extractor(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("YTDL_COOKIES_FILE", raising=False)
     monkeypatch.delenv("YTDL_PLAYER_CLIENT", raising=False)
+    monkeypatch.delenv("YTDL_POT_PROVIDER_URL", raising=False)
     factory = MagicMock()
     monkeypatch.setattr(track.yt_dlp, "YoutubeDL", factory)
     return factory
@@ -69,3 +70,19 @@ async def test_successful_search_still_returns_track(extractor):
     assert result.title == "Musica"
     assert result.url == "https://audio.example"
     assert result.requester_id == 123
+
+
+async def test_pot_provider_url_is_passed_to_ytdlp(extractor, monkeypatch):
+    monkeypatch.setenv("YTDL_POT_PROVIDER_URL", "http://bgutil-provider:4416")
+    ytdl = extractor.return_value.__enter__.return_value
+    ytdl.extract_info.return_value = {"title": "M", "url": "https://a.example"}
+    await track.resolve_query("Musica", 1)
+    args = extractor.call_args.args[0]["extractor_args"]
+    assert args["youtubepot-bgutilhttp"] == {"base_url": ["http://bgutil-provider:4416"]}
+
+
+async def test_no_extractor_args_without_pot_provider_or_client(extractor):
+    ytdl = extractor.return_value.__enter__.return_value
+    ytdl.extract_info.return_value = {"title": "M", "url": "https://a.example"}
+    await track.resolve_query("Musica", 1)
+    assert "extractor_args" not in extractor.call_args.args[0]

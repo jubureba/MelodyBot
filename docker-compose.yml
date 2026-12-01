@@ -3,11 +3,22 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Provedor de PO Token (container abaixo): evita depender de cookies.
+      YTDL_POT_PROVIDER_URL: http://bgutil-provider:4416
+    depends_on:
+      - bgutil-provider
     volumes:
       - melodybot-data:/app/data
     # Exponha a porta do webhook so se usar pagamentos.
     ports:
       - "${WEBHOOK_PORT:-8080}:${WEBHOOK_PORT:-8080}"
 
+  # Gera PO Tokens para o yt-dlp. Sem "ports": so o bot, pela rede interna do
+  # compose, alcanca o servidor (ele nao tem autenticacao).
+  bgutil-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    init: true
+    restart: unless-stopped
 volumes:
   melodybot-data:

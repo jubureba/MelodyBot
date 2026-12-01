@@ -29,6 +29,26 @@ sobrevivem a reinícios.
 ## YouTube: “Sign in to confirm you're not a bot”
 
 Essa resposta vem do YouTube exigindo autenticação do acesso do servidor.
+
+### Automático: provedor de PO Token (recomendado, sem cookies)
+
+O `docker-compose.yml` já sobe o container `bgutil-provider`
+(`brainicism/bgutil-ytdlp-pot-provider`) e o bot usa o plugin
+`bgutil-ytdlp-pot-provider` (em `requirements.txt`) para gerar os PO Tokens
+sozinho, direto no servidor. Nada para exportar ou enviar.
+
+- `YTDL_POT_PROVIDER_URL=http://bgutil-provider:4416` (já definido no compose).
+  O container não publica porta no host, pois o servidor não tem autenticação.
+- Fora do Docker: `docker run -d --init -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider`
+  e `YTDL_POT_PROVIDER_URL=http://127.0.0.1:4416`.
+- Conferir: `docker compose logs bgutil-provider` e, no bot, a linha
+  `Generating a ... PO Token` ao tocar uma faixa.
+- O token não garante liberar IPs de datacenter marcados pelo YouTube. Se ainda
+  aparecer "Sign in to confirm you're not a bot", use cookies (abaixo) como
+  complemento.
+
+### Manual: cookies
+
 Cookies válidos podem ajudar, mas não garantem que o YouTube libere o IP.
 
 1. Siga o [guia oficial do yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies):

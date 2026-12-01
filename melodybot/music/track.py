@@ -27,9 +27,17 @@ def _extract_info(query: str) -> dict | None:
     # Uma instancia por consulta: recarrega cookies renovados e evita compartilhar
     # estado mutavel entre buscas de servidores diferentes.
     opts = dict(_YTDL_OPTS)
+    extractor_args: dict = {}
     client = os.getenv("YTDL_PLAYER_CLIENT", "").strip()
     if client:
-        opts["extractor_args"] = {"youtube": {"player_client": [client]}}
+        extractor_args["youtube"] = {"player_client": [client]}
+    # PO Token automatico: o plugin bgutil-ytdlp-pot-provider (pip) busca os
+    # tokens neste servidor HTTP (container bgutil-provider). Sem cookie manual.
+    pot_url = os.getenv("YTDL_POT_PROVIDER_URL", "").strip()
+    if pot_url:
+        extractor_args["youtubepot-bgutilhttp"] = {"base_url": [pot_url]}
+    if extractor_args:
+        opts["extractor_args"] = extractor_args
     configured_path = os.getenv("YTDL_COOKIES_FILE", "").strip()
     cookie_path = configured_path or "data/cookies.txt"
     if configured_path and not os.path.isfile(cookie_path):
@@ -88,8 +96,9 @@ async def resolve_query(query: str, requester_id: int) -> Track:
         if "sign in to confirm" in str(exc).lower() and "bot" in str(exc).lower():
             raise TrackResolveError(
                 "O YouTube bloqueou o acesso do bot e está exigindo autenticação. "
-                "O administrador precisa configurar ou renovar os cookies em "
-                "YTDL_COOKIES_FILE (veja DEPLOY.md) e deixar YTDL_PLAYER_CLIENT vazio."
+                "O administrador precisa conferir o provedor de PO Token "
+                "(YTDL_POT_PROVIDER_URL) ou, se o IP estiver marcado, configurar "
+                "cookies em YTDL_COOKIES_FILE (veja DEPLOY.md)."
             ) from exc
         raise TrackResolveError(str(exc)) from exc
 
