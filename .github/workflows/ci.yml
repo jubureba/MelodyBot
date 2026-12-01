@@ -72,4 +72,4 @@ jobs:
         run: |
           sleep 20
           ssh -i ~/.ssh/deploy_key "$USER@$HOST" \
-            "cd '$APP_DIR' && docker compose logs --since 2m melodybot | tail -20 && docker compose logs --since 2m melodybot | grep -q 'MelodyBot online'"
+            "cd '$APP_DIR' && docker compose logs --tail 15 melodybot && docker compose ps --status running --services | grep -qx melodybot && [ \"\$(docker inspect -f '{{.RestartCount}}' \$(docker compose ps -q melodybot))\" = 0 ]"
