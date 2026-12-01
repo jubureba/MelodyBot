@@ -11,16 +11,6 @@ import yt_dlp
 
 from .filters import AudioFilter, ffmpeg_options
 
-# Client do "player" do YouTube usado pelo yt-dlp. Em IPs de datacenter (cloud),
-# Client do "player" do YouTube. Vazio = deixa o yt-dlp escolher (recomendado);
-# em alguns casos um client fixo (android/ios/tv/web) ajuda, mas forcar pode
-# esconder formatos de audio. So aplica se explicitamente definido no ambiente.
-_YTDL_PLAYER_CLIENT = os.getenv("YTDL_PLAYER_CLIENT", "").strip()
-
-# Arquivo de cookies (formato Netscape) opcional. Se existir, e usado para
-# autenticar no YouTube e evitar o bloqueio antibot. Nunca comite este arquivo.
-_YTDL_COOKIES_FILE = os.getenv("YTDL_COOKIES_FILE", "data/cookies.txt").strip()
-
 # Opcoes do yt-dlp: pega so o melhor audio, sem baixar o arquivo (streaming).
 _YTDL_OPTS: dict = {
     # Tolerante: prioriza audio puro, mas aceita qualquer melhor formato
@@ -33,17 +23,32 @@ _YTDL_OPTS: dict = {
     "skip_download": True,
 }
 
-# player_client fixo so quando pedido explicitamente (senao o yt-dlp decide).
-if _YTDL_PLAYER_CLIENT:
-    _YTDL_OPTS["extractor_args"] = {
-        "youtube": {"player_client": [_YTDL_PLAYER_CLIENT]}
-    }
-
-# So anexa o cookiefile se o arquivo realmente existir (evita erro do yt-dlp).
-if _YTDL_COOKIES_FILE and os.path.isfile(_YTDL_COOKIES_FILE):
-    _YTDL_OPTS["cookiefile"] = _YTDL_COOKIES_FILE
-
-_ytdl = yt_dlp.YoutubeDL(_YTDL_OPTS)
+def _extract_info(query: str) -> dict | None:
+    # Uma instancia por consulta: recarrega cookies renovados e evita compartilhar
+    # estado mutavel entre buscas de servidores diferentes.
+    opts = dict(_YTDL_OPTS)
+    client = os.getenv("YTDL_PLAYER_CLIENT", "").strip()
+    if client:
+        opts["extractor_args"] = {"youtube": {"player_client": [client]}}
+    configured_path = os.getenv("YTDL_COOKIES_FILE", "").strip()
+    cookie_path = configured_path or "data/cookies.txt"
+    if configured_path and not os.path.isfile(cookie_path):
+        raise TrackResolveError(
+            "O arquivo de cookies configurado não foi encontrado. "
+            "O administrador precisa conferir YTDL_COOKIES_FILE e o volume do Docker."
+        )
+    with yt_dlp.YoutubeDL(opts) as ytdl:
+        if os.path.isfile(cookie_path):
+            try:
+                # Carrega sem cookiefile nos params: nao grava de volta no arquivo,
+                # permitindo mounts somente leitura e consultas concorrentes.
+                ytdl.cookiejar.load(cookie_path, ignore_discard=True, ignore_expires=True)
+            except Exception as exc:
+                raise TrackResolveError(
+                    "Não consegui ler os cookies do YouTube. O administrador precisa "
+                    "conferir as permissões e exportar novamente no formato Netscape."
+                ) from exc
+        return ytdl.extract_info(query, download=False)
 
 
 @dataclass
@@ -75,9 +80,17 @@ async def resolve_query(query: str, requester_id: int) -> Track:
     loop = asyncio.get_running_loop()
     try:
         data = await loop.run_in_executor(
-            None, lambda: _ytdl.extract_info(query, download=False)
+            None, _extract_info, query
         )
+    except TrackResolveError:
+        raise
     except Exception as exc:  # noqa: BLE001 - yt-dlp lanca varios tipos
+        if "sign in to confirm" in str(exc).lower() and "bot" in str(exc).lower():
+            raise TrackResolveError(
+                "O YouTube bloqueou o acesso do bot e está exigindo autenticação. "
+                "O administrador precisa configurar ou renovar os cookies em "
+                "YTDL_COOKIES_FILE (veja DEPLOY.md) e deixar YTDL_PLAYER_CLIENT vazio."
+            ) from exc
         raise TrackResolveError(str(exc)) from exc
 
     if data is None:

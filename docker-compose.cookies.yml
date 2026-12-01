@@ -1,0 +1,12 @@
+services:
+  melodybot:
+    environment:
+      YTDL_COOKIES_FILE: /run/youtube/cookies.txt
+      YTDL_PLAYER_CLIENT: ""
+    volumes:
+      - type: bind
+        source: ./data/youtube
+        target: /run/youtube
+        read_only: true
+        bind:
+          create_host_path: false

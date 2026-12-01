@@ -33,7 +33,7 @@ Exemplo de resposta: ["Artista A - Musica 1", "Artista B - Musica 2"]"""
 class GeminiAIProvider(AIProvider):
     name = "gemini"
 
-    def __init__(self, api_key: str, model: str = "gemini-2.0-flash") -> None:
+    def __init__(self, api_key: str, model: str = "gemini-3.6-flash") -> None:
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY nao configurado.")
         try:

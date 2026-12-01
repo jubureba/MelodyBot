@@ -13,6 +13,7 @@ from ..bot import MelodyBot
 from ..music.filters import FILTER_LABELS, AudioFilter
 from ..music.track import TrackResolveError, resolve_query
 from ..plans import Plan
+from .music import MusicControls
 
 log = logging.getLogger("melodybot.cogs.dj")
 
@@ -84,7 +85,9 @@ class DJCog(commands.Cog):
         if music_cog is not None:
             music_cog._attach_change_handler(player)
 
+        already_playing = player.current is not None
         added: list[str] = []
+        first_track = None
         for query in suggestions:
             try:
                 track = await resolve_query(query, requester_id=user.id)
@@ -92,16 +95,32 @@ class DJCog(commands.Cog):
                 continue
             player.enqueue(track)
             added.append(track.title)
+            if first_track is None:
+                first_track = track
 
         if not added:
             return await interaction.followup.send(
                 embed=ui.simple("😕 Não achei as faixas sugeridas.", color=ui.WARN)
             )
 
+        # Mesmo painel do /play: embed do player + botoes (pause/skip/stop),
+        # registrado como painel unico da guild para ser auto-atualizado.
+        if music_cog is not None:
+            view = MusicControls(music_cog, interaction.guild.id)
+            panel = ui.player_panel(
+                player, pending=None if already_playing else first_track
+            )
+            msg = await interaction.followup.send(embed=panel, view=view, wait=True)
+            await music_cog._reset_panel(player, msg)
+        else:
+            lines = "\n".join(f"`{i}.` {t}" for i, t in enumerate(added, start=1))
+            await interaction.followup.send(
+                embed=ui.simple(
+                    f"🎧 Vibe: {mood}", f"Montei sua fila:\n{lines}", color=ui.ACCENT
+                )
+            )
+
         player.start()
-        lines = "\n".join(f"`{i}.` {t}" for i, t in enumerate(added, start=1))
-        emb = ui.simple(f"🎧 Vibe: {mood}", f"Montei sua fila:\n{lines}", color=ui.ACCENT)
-        await interaction.followup.send(embed=emb)
 
     @app_commands.command(
         name="autoplay",

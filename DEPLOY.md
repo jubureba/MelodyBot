@@ -26,6 +26,61 @@ para 1 bot pequeno. Passos:
 O SQLite é persistido no volume `melodybot-data`, então planos e histórico
 sobrevivem a reinícios.
 
+## YouTube: “Sign in to confirm you're not a bot”
+
+Essa resposta vem do YouTube exigindo autenticação do acesso do servidor.
+Cookies válidos podem ajudar, mas não garantem que o YouTube libere o IP.
+
+1. Siga o [guia oficial do yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies):
+   abra uma nova janela anônima/privada e faça login no YouTube. Na mesma aba,
+   navegue para `https://www.youtube.com/robots.txt`, mantendo somente essa aba
+   anônima aberta. Exporte os cookies de `youtube.com` no **formato Netscape**
+   usando uma extensão recomendada na FAQ do yt-dlp. Feche a janela anônima e
+   não reabra essa sessão no navegador: abas abertas fazem o YouTube rotacionar
+   os cookies. Não use a combinação `--cookies` com `--cookies-from-browser`
+   para essa exportação, pois ela captura a sessão normal, não a anônima.
+   Cookies dão acesso à sessão da conta: não os envie no Discord nem os comite.
+   O guia alerta para risco de banimento temporário ou permanente da conta;
+   use autenticação somente quando necessário e considere uma conta descartável.
+2. No servidor, dentro da pasta do projeto, crie `data/youtube` e coloque o
+   arquivo exportado em `data/youtube/cookies.txt`:
+   ```bash
+   mkdir -p data/youtube
+   chmod 700 data/youtube
+   # Transfira o arquivo exportado para data/youtube/cookies.txt antes de continuar.
+   chmod 600 data/youtube/cookies.txt
+   ```
+3. Com Docker, ative o arquivo adicional de Compose:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.cookies.yml up -d --build
+   ```
+   Ele monta `data/youtube` somente para leitura, configura o caminho dentro do
+   container e deixa o yt-dlp escolher o cliente. O volume do SQLite é preservado.
+   Use os mesmos dois argumentos `-f` nas próximas atualizações do serviço.
+4. Sem Docker, configure no `.env` e reinicie o bot:
+   ```dotenv
+   YTDL_PLAYER_CLIENT=
+   YTDL_COOKIES_FILE=data/youtube/cookies.txt
+   ```
+5. Tente tocar novamente. Quando os cookies expirarem, substitua o arquivo:
+   o bot o relê na próxima consulta, sem precisar reiniciar.
+
+Um caminho explícito inexistente ou um arquivo inválido agora gera uma mensagem
+de configuração. Sem caminho configurado, `data/cookies.txt` continua sendo
+usado automaticamente se existir. No Docker padrão, `/app/data` é um volume
+nomeado; copiar cookies para `data/` no host não os coloca nesse volume.
+
+Se o bloqueio continuar com cookies recém-exportados, confira o guia acima e
+atualize a imagem com `docker compose -f docker-compose.yml -f docker-compose.cookies.yml build --no-cache`,
+seguido do comando `up -d` com os mesmos arquivos. O YouTube também pode manter
+restrições sobre a conta ou o IP do servidor.
+
+A documentação trata cookies de conta como necessários para conteúdo que exige
+login (por exemplo, vídeos privados ou com restrição de idade). Eles não são uma
+solução universal para bloqueios. Para problemas com os clientes padrão, a página
+também recomenda `mweb` com um PO Token, conforme o
+[guia de PO Token](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide).
+
 ## Variáveis de ambiente (`.env`)
 
 Obrigatória:
